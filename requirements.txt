@@ -1,7 +1,5 @@
-# Enhanced Tennis Predictor Requirements
-# Install with: pip install -r requirements_enhanced.txt
+# Tennis Predictor Requirements
 
-# Core requirements (already needed)
 Django==5.2.1
 pandas==2.0.3
 numpy==1.24.3
@@ -12,16 +10,10 @@ scipy==1.11.1
 kaggle==1.5.16
 python-dateutil==2.8.2
 
-# Enhanced ML models (optional but recommended for 90% accuracy)
-lightgbm==4.0.0  # Alternative gradient boosting
-catboost==1.2     # Categorical boosting
+lightgbm==4.0.0
+catboost==1.2
 
-# Web extras
 django-htmx==1.17.0
 whitenoise==6.6.0
 dj-database-url==2.1.0
 python-dotenv==1.0.0
-django-cors-headers==4.3.1
-
-# Additional utilities
-optuna==3.3.0     # Hyperparameter optimization (future enhancement)

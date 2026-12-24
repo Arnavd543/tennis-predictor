@@ -27,6 +27,12 @@ predictor/static/predictor/dist/
 
 # Data (large files)
 data/*.csv
+data/*.pkl
+
+# ML training artifacts and model files
+catboost_info/
+predictor/models/*.pkl
+predictor/models/*.joblib
 
 # IDE
 .vscode/

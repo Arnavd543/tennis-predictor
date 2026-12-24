@@ -36,8 +36,7 @@ python-dotenv==1.0.0
 # Monitoring & Logging
 sentry-sdk==1.39.1  # Error tracking (optional)
 
-# Security & UI
-django-cors-headers==4.3.1  # CORS support for API
+# UI
 django-htmx==1.17.0         # HTMX integration for partial page updates
 
 # Utilities

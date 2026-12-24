@@ -68,8 +68,6 @@ def health_check(request):
         models_status = {
             'enhanced_atp': MODELS.get('enhanced_atp') is not None,
             'enhanced_wta': MODELS.get('enhanced_wta') is not None,
-            'basic_atp': MODELS.get('basic_atp') is not None,
-            'basic_wta': MODELS.get('basic_wta') is not None,
         }
 
         # At least one model type should be available

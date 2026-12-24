@@ -7,9 +7,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# System deps + Node.js for Tailwind build
+# System deps + Node.js for Tailwind build + AWS CLI for S3 model download
 RUN apt-get update && apt-get install -y \
-    gcc g++ libgomp1 postgresql-client curl \
+    gcc g++ libgomp1 postgresql-client curl awscli \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y nodejs \
     && rm -rf /var/lib/apt/lists/*
@@ -46,5 +46,6 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/', timeout=5)"
 
-# wait_for_db → migrate → gunicorn
-CMD ["sh", "-c", "python manage.py wait_for_db && python manage.py migrate --noinput && gunicorn --bind 0.0.0.0:8000 --workers 2 --timeout 120 tennis_predictor.wsgi:application"]
+# entrypoint: download models from S3, migrate, start gunicorn
+COPY scripts/entrypoint.sh /app/scripts/entrypoint.sh
+CMD ["/app/scripts/entrypoint.sh"]

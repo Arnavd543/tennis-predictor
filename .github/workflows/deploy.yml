@@ -57,6 +57,12 @@ jobs:
       - name: Wait for deployment
         run: |
           echo "Waiting for App Runner service to stabilize..."
-          aws apprunner wait service-updated \
-            --service-arn ${{ secrets.APP_RUNNER_ARN }} || true
-          echo "Deployment complete."
+          for i in $(seq 1 40); do
+            STATUS=$(aws apprunner describe-service \
+              --service-arn ${{ secrets.APP_RUNNER_ARN }} \
+              --query 'Service.Status' --output text)
+            echo "Status: $STATUS"
+            [ "$STATUS" = "RUNNING" ] && echo "Deployment complete." && exit 0
+            sleep 15
+          done
+          echo "Timed out waiting for deployment." && exit 1

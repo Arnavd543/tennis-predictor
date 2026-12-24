@@ -1,0 +1,73 @@
+name: Daily Tennis Bets
+
+on:
+  schedule:
+    # 12:00 UTC = 7am ET / 8am ET (adjust to your timezone)
+    - cron: '0 12 * * *'
+  workflow_dispatch:  # also allows manual trigger from GitHub UI
+
+jobs:
+  post-daily-bets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore cached models
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            predictor/models/enhanced_atp_model.pkl
+            predictor/models/enhanced_wta_model.pkl
+            data/player_snapshot_atp.pkl
+            data/player_snapshot_wta.pkl
+            data/atp_processed.csv
+            data/wta_processed.csv
+          key: tennis-models-${{ vars.MODEL_VERSION || 'v1' }}
+
+      - name: Download models from GitHub Release (if cache miss)
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p predictor/models data
+          echo "Downloading models from release 'models-latest'..."
+          gh release download models-latest \
+            --pattern "enhanced_atp_model.pkl" --dir predictor/models/ \
+            --clobber
+          gh release download models-latest \
+            --pattern "enhanced_wta_model.pkl" --dir predictor/models/ \
+            --clobber
+          gh release download models-latest \
+            --pattern "player_snapshot_atp.pkl" --dir data/ \
+            --clobber
+          gh release download models-latest \
+            --pattern "player_snapshot_wta.pkl" --dir data/ \
+            --clobber
+          gh release download models-latest \
+            --pattern "atp_processed.csv" --dir data/ \
+            --clobber
+          gh release download models-latest \
+            --pattern "wta_processed.csv" --dir data/ \
+            --clobber
+
+      - name: Post daily picks to Slack
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SECRET_KEY: ${{ secrets.DJANGO_SECRET_KEY || 'ci-placeholder-not-used-for-auth' }}
+          DJANGO_SETTINGS_MODULE: tennis_predictor.settings
+          DEBUG: 'False'
+        run: python manage.py fetch_daily_bets
