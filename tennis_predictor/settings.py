@@ -12,6 +12,8 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 from pathlib import Path
 import os
+import sys
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 import dj_database_url
 
@@ -25,13 +27,30 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-f59cb&x%eg8lj(4_wbn+4z1twzrg7!g^1w5rcgo+(na5wbo3vo')
-
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DEBUG', 'True') == 'True'
+DEBUG = os.getenv('DEBUG', 'False').strip().lower() in ('true', '1', 'yes')
+TESTING = 'test' in sys.argv
 
-ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1,0.0.0.0').split(',')
+# SECURITY WARNING: keep the secret key used in production secret!
+_DEV_INSECURE_SECRET_KEY = 'django-insecure-f59cb&x%eg8lj(4_wbn+4z1twzrg7!g^1w5rcgo+(na5wbo3vo'
+SECRET_KEY = os.getenv('SECRET_KEY', '').strip()
+if not SECRET_KEY:
+    if DEBUG or TESTING:
+        SECRET_KEY = _DEV_INSECURE_SECRET_KEY
+    else:
+        raise ImproperlyConfigured(
+            "SECRET_KEY environment variable must be set when DEBUG is False."
+        )
+elif not DEBUG and not TESTING and SECRET_KEY.startswith('django-insecure-'):
+    raise ImproperlyConfigured(
+        "Insecure SECRET_KEY ('django-insecure-...') is not allowed when DEBUG is False."
+    )
+
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1,0.0.0.0').split(',')
+    if h.strip()
+]
 
 
 # Application definition
@@ -235,7 +254,11 @@ if not DEBUG:
     # App Runner (and most load balancers) terminate SSL — trust the forwarded header
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = False  # load balancer handles SSL termination
-    CSRF_TRUSTED_ORIGINS = os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',')
+    CSRF_TRUSTED_ORIGINS = [
+        origin.strip()
+        for origin in os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',')
+        if origin.strip()
+    ]
 
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True

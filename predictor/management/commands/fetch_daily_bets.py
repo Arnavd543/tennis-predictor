@@ -86,7 +86,7 @@ class Command(BaseCommand):
 
                 try:
                     if tour == 'atp':
-                        winner_idx, confidence, _ = predict_atp_winner_with_confidence(
+                        p1_wins, confidence, _ = predict_atp_winner_with_confidence(
                             p1, p2,
                             surface       = match['surface'],
                             tourney_date  = match['commence_time'],
@@ -102,7 +102,7 @@ class Command(BaseCommand):
                             series        = match['series'],
                         )
                     else:
-                        winner_idx, confidence, _ = predict_wta_winner_with_confidence(
+                        p1_wins, confidence, _ = predict_wta_winner_with_confidence(
                             p1, p2,
                             surface       = match['surface'],
                             tourney_date  = match['commence_time'],
@@ -120,8 +120,8 @@ class Command(BaseCommand):
                     logger.warning("Prediction failed for %s vs %s: %s", p1, p2, e)
                     continue
 
-                predicted_player = p1 if winner_idx == 0 else p2
-                predicted_odd    = match['odd_1'] if winner_idx == 0 else match['odd_2']
+                predicted_player = p1 if p1_wins == 1 else p2
+                predicted_odd    = match['odd_1'] if p1_wins == 1 else match['odd_2']
                 market_prob      = 1.0 / max(predicted_odd, 1.01)
                 edge             = (confidence / 100.0) - market_prob
 

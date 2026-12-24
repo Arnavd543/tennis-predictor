@@ -35,7 +35,7 @@ RUN npx tailwindcss \
 RUN mkdir -p /app/data /app/predictor/models /app/staticfiles /app/logs
 
 # Collect static files
-RUN python manage.py collectstatic --noinput
+RUN SECRET_KEY=build-only-collectstatic-placeholder python manage.py collectstatic --noinput
 
 # Non-root user for security
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app

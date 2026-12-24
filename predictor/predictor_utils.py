@@ -9,8 +9,13 @@ import pandas as pd
 from datetime import datetime, timedelta
 from typing import Tuple, Dict, Optional
 
+from sklearn.preprocessing import LabelEncoder
+
 from .ml_utils import load_processed_csv, feature_engineer
-from .features import get_ranking_tier, get_clutch_weight, _GRAND_SLAMS, _exp_weighted_form
+from .features import (
+    _feature_engineer_df, get_all_feature_columns,
+    get_ranking_tier, get_clutch_weight, _GRAND_SLAMS, _exp_weighted_form,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +99,35 @@ def _form_30d(last_30_days, match_date: pd.Timestamp) -> float:
     return sum(recent) / len(recent) if recent else 0.5
 
 
+_DEFAULT_PLAYER_STATE = {
+    'elo': 1500.0,
+    'surf_elo': {},
+    'tourney_elo': {},
+    'round_elo': {},
+    'tier_elo': {},
+    'recent_elo': 1500.0,
+    'clutch_elo': 1500.0,
+    'streak': 0,
+    'last_10': [],
+    'last_30_days': [],
+    'surf_form': {},
+    'tourn_form': {},
+    'gs_form': [],
+    'set_perf': {
+        'deciding_sets': [],
+        'comebacks': [],
+        'dominant_wins': [],
+        'tiebreaks_won': [],
+        'tiebreaks_faced': [],
+        'recent_games': [],
+    },
+    'serve_roll': {},
+    'rank_trend': 0.0,
+    'last_date': None,
+    'last_surface': '',
+}
+
+
 def _build_vector_from_snapshot(
     snap: dict,
     player_1: str, player_2: str,
@@ -106,13 +140,14 @@ def _build_vector_from_snapshot(
 ) -> Optional[np.ndarray]:
     """
     Construct the 49-feature vector directly from the player snapshot.
-    Returns None if either player is not in the snapshot (caller falls back
-    to the full CSV walk).
+    Uses neutral _DEFAULT_PLAYER_STATE defaults for any player not yet in the snapshot.
     """
     s1 = snap['players'].get(player_1)
     s2 = snap['players'].get(player_2)
-    if s1 is None or s2 is None:
-        return None
+    if s1 is None:
+        s1 = _DEFAULT_PLAYER_STATE
+    if s2 is None:
+        s2 = _DEFAULT_PLAYER_STATE
 
     enc = snap['encoders']
     h2h_all  = snap['h2h']
@@ -329,34 +364,60 @@ def _prepare_enhanced_features(
             player_1, player_2,
         )
 
-    # Slow path: full CSV walk (always correct, ~2–5s)
+    # Slow path: full CSV walk (used only when snapshot is unavailable)
     historical_df = load_processed_csv(tour)
+    historical_df['Date'] = pd.to_datetime(historical_df['Date'], errors='coerce')
+    historical_df = historical_df.dropna(subset=['Date'])
+
+    # Fit frozen encoders on full historical_df before temporal filtering
+    encoders = {
+        'tournament_classes': LabelEncoder().fit(historical_df['Tournament'].astype(str)).classes_,
+        'round_classes': LabelEncoder().fit(historical_df['Round'].astype(str)).classes_,
+    }
+    if is_atp and 'Series' in historical_df.columns:
+        encoders['series_classes'] = LabelEncoder().fit(historical_df['Series'].astype(str)).classes_
+    else:
+        encoders['series_classes'] = np.array(['0'])
+
+    historical_df = historical_df[historical_df['Date'] <= tourney_date].copy()
+    historical_df['_is_query'] = False
+
+    r1 = float(player_1_rank) if player_1_rank else 200.0
+    r2 = float(player_2_rank) if player_2_rank else 200.0
+    o1 = max(float(odd1) if odd1 else 1.5, 1.01)
+    o2 = max(float(odd2) if odd2 else 1.5, 1.01)
+    p1_pts = float(pts1) if pts1 else 0.0
+    p2_pts = float(pts2) if pts2 else 0.0
+    bo = int(best_of) if best_of else 3
+
     match_row: dict = {
         'Date':       tourney_date,
         'Player_1':   player_1,
         'Player_2':   player_2,
         'Winner':     player_1,
-        'Rank_1':     player_1_rank,
-        'Rank_2':     player_2_rank,
+        'Rank_1':     r1,
+        'Rank_2':     r2,
         'Surface':    surface,
         'Tournament': tournament,
-        'Odd_1':      odd1,
-        'Odd_2':      odd2,
-        'Pts_1':      pts1,
-        'Pts_2':      pts2,
-        'Best of':    best_of,
+        'Odd_1':      o1,
+        'Odd_2':      o2,
+        'Pts_1':      p1_pts,
+        'Pts_2':      p2_pts,
+        'Best of':    bo,
         'Round':      round_name,
         'Score':      '',
         'Comment':    '',
         'Location':   '',
         'Court':      '',
+        '_is_query':  True,
     }
     if is_atp:
         match_row['Series'] = series if series else 'ATP250'
 
     combined_df = pd.concat([historical_df, pd.DataFrame([match_row])], ignore_index=True)
-    X, _ = feature_engineer(combined_df, is_atp=is_atp)
-    return X[-1:].astype(np.float32)
+    engineered_df = _feature_engineer_df(combined_df, is_atp=is_atp, encoders=encoders)
+    query_df = engineered_df.loc[engineered_df['_is_query'], get_all_feature_columns()].fillna(0)
+    return query_df.values.astype(np.float32)
 
 
 def predict_atp_winner_with_confidence(

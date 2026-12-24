@@ -43,7 +43,9 @@
           </div>
 
           <form id="prediction-form"
-                hx-post="{% url 'predict_htmx' %}"
+                action="{% url 'predict' %}"
+                method="post"
+                hx-post="{% url 'predict' %}"
                 hx-target="#result-container"
                 hx-swap="innerHTML"
                 hx-indicator="#spinner"
@@ -297,6 +299,13 @@
           if (this.$refs.dateInput) {
             this.$refs.dateInput.value = new Date().toISOString().split('T')[0];
           }
+          // Allow HTMX to swap 400 validation error responses
+          document.body.addEventListener('htmx:beforeSwap', (evt) => {
+            if (evt.detail.xhr && evt.detail.xhr.status === 400) {
+              evt.detail.shouldSwap = true;
+              evt.detail.isError = false;
+            }
+          });
           // Reset submitting after HTMX response; scroll result into view
           document.body.addEventListener('htmx:afterRequest', () => {
             this.submitting = false;

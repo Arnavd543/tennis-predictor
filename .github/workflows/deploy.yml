@@ -41,25 +41,25 @@ jobs:
       - name: Deploy to App Runner
         env:
           IMAGE_URI: ${{ steps.build-image.outputs.image }}
+          APP_RUNNER_ARN: ${{ secrets.APP_RUNNER_ARN }}
         run: |
+          CURRENT_SOURCE_CONFIG=$(aws apprunner describe-service \
+            --service-arn "$APP_RUNNER_ARN" \
+            --query 'Service.SourceConfiguration' \
+            --output json)
+          UPDATED_SOURCE_CONFIG=$(echo "$CURRENT_SOURCE_CONFIG" | jq -e --arg image "$IMAGE_URI" '
+            .ImageRepository.ImageIdentifier = $image
+          ')
           aws apprunner update-service \
-            --service-arn ${{ secrets.APP_RUNNER_ARN }} \
-            --source-configuration '{
-              "ImageRepository": {
-                "ImageIdentifier": "'"$IMAGE_URI"'",
-                "ImageRepositoryType": "ECR",
-                "ImageConfiguration": {
-                  "Port": "8000"
-                }
-              }
-            }'
+            --service-arn "$APP_RUNNER_ARN" \
+            --source-configuration "$UPDATED_SOURCE_CONFIG"
 
       - name: Wait for deployment
         run: |
           echo "Waiting for App Runner service to stabilize..."
           for i in $(seq 1 40); do
             STATUS=$(aws apprunner describe-service \
-              --service-arn ${{ secrets.APP_RUNNER_ARN }} \
+              --service-arn "${{ secrets.APP_RUNNER_ARN }}" \
               --query 'Service.Status' --output text)
             echo "Status: $STATUS"
             [ "$STATUS" = "RUNNING" ] && echo "Deployment complete." && exit 0

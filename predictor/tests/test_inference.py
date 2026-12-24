@@ -6,14 +6,17 @@ These tests require the trained model files and will be skipped if unavailable.
 
 import os
 import numpy as np
+import pandas as pd
 from datetime import datetime
 from unittest import skipUnless
+from unittest.mock import patch
 
 from django.test import TestCase
 
 from predictor.predictor_utils import (
     MODELS, get_model_status, predict_atp_winner_with_confidence,
     predict_wta_winner_with_confidence, _get_snapshot, _build_vector_from_snapshot,
+    _prepare_enhanced_features,
 )
 from predictor.features import get_all_feature_columns
 
@@ -139,3 +142,54 @@ class TestSnapshotInference(TestCase):
         )
         self.assertIn(flag, (0, 1))
         self.assertEqual(model_type, 'Enhanced')
+
+    def test_unknown_players_stay_on_snapshot_fast_path(self):
+        """Unknown players should use _DEFAULT_PLAYER_STATE without CSV fallback."""
+        with patch('predictor.predictor_utils.load_processed_csv') as mock_csv:
+            vec = _prepare_enhanced_features(
+                'Brand New Player 1', 'Brand New Player 2',
+                'Hard', datetime(2025, 1, 15),
+                'Australian Open', '1st Round',
+                150, 200, 1.8, 2.1, 300, 200, 3,
+                series='Grand Slam', is_atp=True,
+            )
+        mock_csv.assert_not_called()
+        self.assertEqual(vec.shape, (1, 49))
+        self.assertEqual(int(np.isnan(vec).sum()), 0)
+
+
+class TestSlowCsvFallbackB8(TestCase):
+    def test_csv_fallback_filters_future_and_freezes_encoders(self):
+        hist_df = pd.DataFrame([
+            {
+                'Date': '2024-01-10', 'Player_1': 'Alpha A.', 'Player_2': 'Beta B.',
+                'Winner': 'Alpha A.', 'Surface': 'Hard', 'Tournament': 'Australian Open',
+                'Series': 'Grand Slam', 'Round': '1st Round',
+                'Rank_1': 10, 'Rank_2': 20, 'Odd_1': 1.5, 'Odd_2': 2.5,
+                'Pts_1': 2000, 'Pts_2': 1500, 'Best of': 5, 'Score': '6-4 6-3 6-2',
+            },
+            {
+                'Date': '2026-01-10', 'Player_1': 'Alpha A.', 'Player_2': 'Beta B.',
+                'Winner': 'Beta B.', 'Surface': 'Hard', 'Tournament': 'Wimbledon',
+                'Series': 'Grand Slam', 'Round': 'The Final',
+                'Rank_1': 10, 'Rank_2': 20, 'Odd_1': 1.5, 'Odd_2': 2.5,
+                'Pts_1': 2000, 'Pts_2': 1500, 'Best of': 5, 'Score': '6-4 6-3 6-2',
+            },
+        ])
+        with patch('predictor.predictor_utils._get_snapshot', return_value=None), \
+             patch('predictor.predictor_utils.load_processed_csv', return_value=hist_df):
+            vec = _prepare_enhanced_features(
+                'Alpha A.', 'Beta B.', 'Hard', datetime(2025, 1, 15),
+                'Wimbledon', 'The Final', 10, 20, 1.5, 2.5, 2000, 1500, 5,
+                series='Grand Slam', is_atp=True,
+            )
+
+        self.assertEqual(vec.shape, (1, 49))
+        self.assertEqual(vec.dtype, np.float32)
+        self.assertEqual(int(np.isnan(vec).sum()), 0)
+        cols = get_all_feature_columns()
+        # Future 2026 match (Beta B. win) must NOT leak into H2H as of 2025-01-15:
+        # only the 2024 Alpha A. win counts -> h2h_diff == 1.0
+        self.assertAlmostEqual(float(vec[0, cols.index('h2h_diff')]), 1.0)
+        # Frozen encoder fitted on full hist_df knows 'Wimbledon' (index 1, vs 'Australian Open' 0)
+        self.assertEqual(int(vec[0, cols.index('tournament_enc')]), 1)

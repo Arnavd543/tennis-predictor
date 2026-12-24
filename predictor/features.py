@@ -9,7 +9,7 @@ NOTE: This module must NOT import from ml_utils.py to avoid circular imports.
 import os
 import re
 import warnings
-from collections import defaultdict
+from collections import defaultdict, deque
 
 import numpy as np
 import pandas as pd
@@ -42,11 +42,11 @@ def add_form_features(df):
     # Initialize tracking dictionaries
     form_data = {
         'current_streak': defaultdict(int),
-        'last_10_record': defaultdict(list),
-        'last_30_days': defaultdict(list),
-        'surface_form': defaultdict(lambda: defaultdict(list)),
-        'tournament_form': defaultdict(lambda: defaultdict(list)),
-        'gs_form': defaultdict(list),
+        'last_10_record': defaultdict(lambda: deque(maxlen=10)),
+        'last_30_days': defaultdict(deque),
+        'surface_form': defaultdict(lambda: defaultdict(lambda: deque(maxlen=20))),
+        'tournament_form': defaultdict(lambda: defaultdict(lambda: deque(maxlen=10))),
+        'gs_form': defaultdict(lambda: deque(maxlen=8)),
     }
 
     # Lists to store computed features
@@ -79,10 +79,16 @@ def add_form_features(df):
         p1_exp_form.append(_exp_weighted_form(p1_recent))
         p2_exp_form.append(_exp_weighted_form(p2_recent))
 
-        p1_30d = [w for w, d in form_data['last_30_days'][p1]
-                  if (match_date - d).days <= 30]
-        p2_30d = [w for w, d in form_data['last_30_days'][p2]
-                  if (match_date - d).days <= 30]
+        q1 = form_data['last_30_days'][p1]
+        while q1 and (match_date - q1[0][1]).days > 30:
+            q1.popleft()
+        p1_30d = [w for w, _ in q1]
+
+        q2 = form_data['last_30_days'][p2]
+        while q2 and (match_date - q2[0][1]).days > 30:
+            q2.popleft()
+        p2_30d = [w for w, _ in q2]
+
         p1_form_30d.append(sum(p1_30d) / max(len(p1_30d), 1))
         p2_form_30d.append(sum(p2_30d) / max(len(p2_30d), 1))
 
@@ -117,36 +123,20 @@ def add_form_features(df):
         # Update records
         form_data['last_10_record'][p1].append(1 if p1_won else 0)
         form_data['last_10_record'][p2].append(1 if p2_won else 0)
-        if len(form_data['last_10_record'][p1]) > 10:
-            form_data['last_10_record'][p1].pop(0)
-        if len(form_data['last_10_record'][p2]) > 10:
-            form_data['last_10_record'][p2].pop(0)
 
         form_data['last_30_days'][p1].append((1 if p1_won else 0, match_date))
         form_data['last_30_days'][p2].append((1 if p2_won else 0, match_date))
 
         form_data['surface_form'][p1][surface].append(1 if p1_won else 0)
         form_data['surface_form'][p2][surface].append(1 if p2_won else 0)
-        if len(form_data['surface_form'][p1][surface]) > 20:
-            form_data['surface_form'][p1][surface].pop(0)
-        if len(form_data['surface_form'][p2][surface]) > 20:
-            form_data['surface_form'][p2][surface].pop(0)
 
         form_data['tournament_form'][p1][tournament].append(1 if p1_won else 0)
         form_data['tournament_form'][p2][tournament].append(1 if p2_won else 0)
-        if len(form_data['tournament_form'][p1][tournament]) > 10:
-            form_data['tournament_form'][p1][tournament].pop(0)
-        if len(form_data['tournament_form'][p2][tournament]) > 10:
-            form_data['tournament_form'][p2][tournament].pop(0)
 
         # Grand Slam form (keep last 8 GS matches)
         if tournament in _GRAND_SLAMS:
             form_data['gs_form'][p1].append(1 if p1_won else 0)
             form_data['gs_form'][p2].append(1 if p2_won else 0)
-            if len(form_data['gs_form'][p1]) > 8:
-                form_data['gs_form'][p1].pop(0)
-            if len(form_data['gs_form'][p2]) > 8:
-                form_data['gs_form'][p2].pop(0)
 
     # Add form features
     df['p1_current_streak'] = p1_streaks
@@ -359,22 +349,14 @@ def analyze_set_score(score, winner, p1, p2):
             else:
                 p1_tb += 1
 
-    # Comeback: lost first set, won match
-    comeback_win = False
-    if len(sets) >= 2:
-        first_set_p1_won = int(sets[0][0]) > int(sets[0][1])
-        if winner_is_p1 and not first_set_p1_won:
-            comeback_win = True
-        elif not winner_is_p1 and first_set_p1_won:
-            comeback_win = True
+    # Scores are always in Winner-Loser order (s[0] = winner games, s[1] = loser games)
+    # Comeback: match winner lost the first set, then won the match
+    comeback_win = len(sets) >= 2 and int(sets[0][0]) < int(sets[0][1])
 
     # Dominant win: straight sets with 4+ game margin
-    dominant_win = False
-    if sets_played == 2:
-        won = sum(int(s[0]) if winner_is_p1 else int(s[1]) for s in sets)
-        lost = sum(int(s[1]) if winner_is_p1 else int(s[0]) for s in sets)
-        if won - lost >= 4:
-            dominant_win = True
+    won = sum(int(s[0]) for s in sets)
+    lost = sum(int(s[1]) for s in sets)
+    dominant_win = (sets_played == 2 and (won - lost) >= 4)
 
     return {
         'sets_played': sets_played,
@@ -714,7 +696,8 @@ def add_rank_trend(df):
     """Compute 90-day ranking trend per player (positive = improving = rank number fell)."""
     from bisect import bisect_left
 
-    rank_history = defaultdict(list)  # player -> sorted list of (date, rank)
+    rank_dates = defaultdict(list)  # player -> sorted list of dates
+    rank_vals = defaultdict(list)   # player -> parallel list of ranks
     trend_p1_list = []
     trend_p2_list = []
 
@@ -726,12 +709,11 @@ def add_rank_trend(df):
         target_date = date - pd.Timedelta(days=90)
 
         def _rank_at(player, t):
-            hist = rank_history[player]
-            if not hist:
+            dates = rank_dates[player]
+            if not dates:
                 return None
-            dates = [h[0] for h in hist]
             idx = bisect_left(dates, t)
-            return hist[idx - 1][1] if idx > 0 else None
+            return rank_vals[player][idx - 1] if idx > 0 else None
 
         r1_90d = _rank_at(p1, target_date)
         r2_90d = _rank_at(p2, target_date)
@@ -741,20 +723,36 @@ def add_rank_trend(df):
         trend_p2_list.append(trend_p2)
 
         if not pd.isna(r1):
-            rank_history[p1].append((date, r1))
+            rank_dates[p1].append(date)
+            rank_vals[p1].append(r1)
         if not pd.isna(r2):
-            rank_history[p2].append((date, r2))
+            rank_dates[p2].append(date)
+            rank_vals[p2].append(r2)
 
     df['rank_trend_diff'] = np.array(trend_p1_list) - np.array(trend_p2_list)
     return df
 
 
-def add_basic_features(df, is_atp):
+def _encode_with_classes(series, classes):
+    """Encode a string series using sorted LabelEncoder classes (unseen -> 0)."""
+    vals = series.astype(str).to_numpy(dtype=object)
+    classes_arr = np.asarray(classes, dtype=object)
+    if len(classes_arr) == 0:
+        return np.zeros(len(vals), dtype=int)
+    idx = np.searchsorted(classes_arr, vals)
+    matched = (idx < len(classes_arr)) & (
+        classes_arr[np.minimum(idx, len(classes_arr) - 1)] == vals
+    )
+    return np.where(matched, idx, 0).astype(int)
+
+
+def add_basic_features(df, is_atp, encoders=None):
     """Add original basic features for compatibility."""
 
     df = compute_basic_elo(df)
     df = compute_basic_h2h(df)
     df = add_rank_trend(df)
+    df = df.copy()
 
     # Year, month
     df['year'] = df['Date'].dt.year
@@ -786,18 +784,27 @@ def add_basic_features(df, is_atp):
 
     # Series encoding
     if is_atp and 'Series' in df.columns:
-        le_series = LabelEncoder()
-        df['series_enc'] = le_series.fit_transform(df['Series'].astype(str))
+        if encoders is not None and 'series_classes' in encoders:
+            df['series_enc'] = _encode_with_classes(df['Series'], encoders['series_classes'])
+        else:
+            le_series = LabelEncoder()
+            df['series_enc'] = le_series.fit_transform(df['Series'].astype(str))
     else:
         df['series_enc'] = 0
 
     # Tournament encoding
-    le_tournament = LabelEncoder()
-    df['tournament_enc'] = le_tournament.fit_transform(df['Tournament'].astype(str))
+    if encoders is not None and 'tournament_classes' in encoders:
+        df['tournament_enc'] = _encode_with_classes(df['Tournament'], encoders['tournament_classes'])
+    else:
+        le_tournament = LabelEncoder()
+        df['tournament_enc'] = le_tournament.fit_transform(df['Tournament'].astype(str))
 
     # Round encoding
-    le_round = LabelEncoder()
-    df['round_enc'] = le_round.fit_transform(df['Round'].astype(str))
+    if encoders is not None and 'round_classes' in encoders:
+        df['round_enc'] = _encode_with_classes(df['Round'], encoders['round_classes'])
+    else:
+        le_round = LabelEncoder()
+        df['round_enc'] = le_round.fit_transform(df['Round'].astype(str))
 
     # Target variable
     df['player_1_win'] = (df['Winner'] == df['Player_1']).astype(int)
@@ -902,30 +909,14 @@ def compute_basic_h2h(df):
 # Main Feature Engineering Entry-Points
 # ────────────────────────────────────────────────────────────────────────────────
 
-def feature_engineer(df, is_atp=True):
-    """
-    Computes 49 advanced features for match prediction.
-
-    Feature groups:
-    - Basic (15): rank_diff, surface_enc, year, month, odds, Elo, H2H, etc.
-    - Form (7): streaks, recent win rates, surface/tournament/GS form
-    - Advanced Elo (5): tournament, round, opponent-tier, recent, clutch
-    - Set intelligence (5): deciding-set rate, comeback/dominant rate, tiebreaks, fatigue
-    - Market intelligence (6): confidence, favorites, upset potential
-    - Tournament context (5): Grand Slam flag, rest days, surface transitions
-    - Serve/return stats (6): spw, rpw, first serve %, bp save rate, ace rate, hold rate
-      (populated from Match Charting Project data; ~6% ATP coverage, major matches only)
-
-    Returns:
-        X: numpy array shape (n_samples, 49)
-        y: binary target (1 if Player_1 won)
-    """
+def _feature_engineer_df(df, is_atp=True, encoders=None):
+    """Run all feature engineering phases and return the enriched DataFrame."""
     print("Computing features...")
 
     df = df.copy()
     df['Date'] = pd.to_datetime(df['Date'], errors='coerce')
     df = df.dropna(subset=['Date'])
-    df = df.sort_values('Date').reset_index(drop=True)
+    df = df.sort_values('Date', kind='mergesort').reset_index(drop=True)
 
     # Phase 1: Add all advanced features
     print("1. Computing form and momentum features...")
@@ -948,7 +939,31 @@ def feature_engineer(df, is_atp=True):
 
     # Phase 2: Add basic features (for compatibility)
     print("6. Adding basic features...")
-    df = add_basic_features(df, is_atp)
+    df = add_basic_features(df, is_atp, encoders=encoders)
+
+    return df
+
+
+def feature_engineer(df, is_atp=True, return_dates=False, encoders=None):
+    """
+    Computes 49 advanced features for match prediction.
+
+    Feature groups:
+    - Basic (15): rank_diff, surface_enc, year, month, odds, Elo, H2H, etc.
+    - Form (7): streaks, recent win rates, surface/tournament/GS form
+    - Advanced Elo (5): tournament, round, opponent-tier, recent, clutch
+    - Set intelligence (5): deciding-set rate, comeback/dominant rate, tiebreaks, fatigue
+    - Market intelligence (6): confidence, favorites, upset potential
+    - Tournament context (5): Grand Slam flag, rest days, surface transitions
+    - Serve/return stats (6): spw, rpw, first serve %, bp save rate, ace rate, hold rate
+      (populated from Match Charting Project data; ~6% ATP coverage, major matches only)
+
+    Returns:
+        X: numpy array shape (n_samples, 49)
+        y: binary target (1 if Player_1 won)
+        dates: (only when return_dates=True) aligned Series of match Dates
+    """
+    df = _feature_engineer_df(df, is_atp=is_atp, encoders=encoders)
 
     # Phase 3: Prepare final feature matrix
     feature_columns = get_all_feature_columns()
@@ -958,8 +973,11 @@ def feature_engineer(df, is_atp=True):
 
     X = df[feature_columns].fillna(0).values
     y = df['player_1_win'].values
+    dates = df['Date'].reset_index(drop=True)
 
     print(f"Feature engineering complete: {X.shape[1]} features, {len(y)} samples")
+    if return_dates:
+        return X, y, dates
     return X, y
 
 

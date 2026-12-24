@@ -8,6 +8,7 @@ Requires env var: ODDS_API_KEY (free tier at the-odds-api.com, 500 req/month)
 
 import json
 import logging
+import math
 import urllib.request
 import urllib.parse
 from datetime import datetime, timezone
@@ -96,21 +97,25 @@ def _best_odds_for_players(bookmakers: list, p1_full: str, p2_full: str):
     """
     Return (best_odd_p1, best_odd_p2) across all bookmakers.
     'Best' = highest decimal odd (most favourable to bettor).
+    Returns None for a player if no valid odd >= 1.01 was found.
     """
-    best1, best2 = 1.5, 1.5
+    best1, best2 = None, None
     for bm in bookmakers:
         for market in bm.get('markets', []):
             if market.get('key') != 'h2h':
                 continue
             for outcome in market.get('outcomes', []):
                 oname = outcome.get('name', '')
-                price = float(outcome.get('price', 0))
-                if price < 1.01:
+                try:
+                    price = float(outcome.get('price'))
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(price) or price < 1.01:
                     continue
                 if oname == p1_full:
-                    best1 = max(best1, price)
+                    best1 = price if best1 is None else max(best1, price)
                 elif oname == p2_full:
-                    best2 = max(best2, price)
+                    best2 = price if best2 is None else max(best2, price)
     return best1, best2
 
 
@@ -173,6 +178,12 @@ def _fetch_sport_matches(sport_key: str, api_key: str, tour: str) -> list:
             odd_1, odd_2 = _best_odds_for_players(
                 event.get('bookmakers', []), p1_full, p2_full
             )
+            if odd_1 is None or odd_2 is None:
+                logger.warning(
+                    "Skipping event %s vs %s in %s: missing valid h2h odds (odd_1=%s, odd_2=%s)",
+                    p1_full, p2_full, sport_key, odd_1, odd_2,
+                )
+                continue
 
             matches.append({
                 'player_1':      full_name_to_kaggle(p1_full),
@@ -184,7 +195,7 @@ def _fetch_sport_matches(sport_key: str, api_key: str, tour: str) -> list:
                 'tournament':    tournament,
                 'surface':       infer_surface(tournament),
                 'series':        infer_series(tournament),
-                'best_of':       5 if is_grand_slam(tournament) else 3,
+                'best_of':       5 if (tour.lower() == 'atp' and is_grand_slam(tournament)) else 3,
                 'commence_time': commence,
                 'tour':          tour,
             })

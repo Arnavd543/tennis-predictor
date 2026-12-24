@@ -11,7 +11,7 @@ Run once after each retrain:
 """
 
 import os
-from collections import defaultdict
+from collections import defaultdict, deque
 
 import joblib
 import numpy as np
@@ -46,31 +46,33 @@ def _build_snapshot(df: pd.DataFrame, is_atp: bool) -> dict:
     elo       = defaultdict(lambda: INIT)
     surf_elo  = defaultdict(lambda: INIT)
     adv_elo = {  # add_advanced_elo_features
-        'tourney':  defaultdict(lambda: INIT),  # key: (player, tournament)
-        'round_':   defaultdict(lambda: INIT),  # key: (player, round_name)
-        'tier':     defaultdict(lambda: INIT),  # key: (player, opponent_tier)
-        'recent':   defaultdict(lambda: INIT),  # key: player
-        'clutch':   defaultdict(lambda: INIT),  # key: player
+        'tourney':  defaultdict(lambda: defaultdict(lambda: INIT)),  # [player][tournament]
+        'round_':   defaultdict(lambda: defaultdict(lambda: INIT)),  # [player][round_name]
+        'tier':     defaultdict(lambda: defaultdict(lambda: INIT)),  # [player][opponent_tier]
+        'recent':   defaultdict(lambda: INIT),                       # [player]
+        'clutch':   defaultdict(lambda: INIT),                       # [player]
     }
 
     form_data = {  # add_form_features
         'streak':       defaultdict(int),
-        'last_10':      defaultdict(list),
-        'last_30_days': defaultdict(list),
-        'surf_form':    defaultdict(lambda: defaultdict(list)),
-        'tourn_form':   defaultdict(lambda: defaultdict(list)),
-        'gs_form':      defaultdict(list),
+        'last_10':      defaultdict(lambda: deque(maxlen=10)),
+        'last_30_days': defaultdict(deque),
+        'surf_form':    defaultdict(lambda: defaultdict(lambda: deque(maxlen=20))),
+        'tourn_form':   defaultdict(lambda: defaultdict(lambda: deque(maxlen=10))),
+        'gs_form':      defaultdict(lambda: deque(maxlen=8)),
     }
 
     set_perf = defaultdict(lambda: {  # add_player_set_history
         'deciding_sets': [], 'comebacks': [], 'dominant_wins': [],
-        'tiebreaks_won': [], 'tiebreaks_faced': [], 'recent_games': [],
+        'tiebreaks_won': deque(maxlen=20),
+        'tiebreaks_faced': deque(maxlen=20),
+        'recent_games': deque(maxlen=5),
     })
 
     # Serve/return rolling stats (add_serve_rolling_features)
     # Metrics: spw (serve pts won %), fsp (1st serve %), ace_rate, bp_save, svc_hold
     _SERVE_METRICS = ('spw', 'fsp', 'ace_rate', 'bp_save', 'svc_hold')
-    serve_roll = defaultdict(lambda: {m: [] for m in _SERVE_METRICS})
+    serve_roll = defaultdict(lambda: {m: deque(maxlen=10) for m in _SERVE_METRICS})
 
     h2h       = defaultdict(int)   # (winner, loser) → count
     surf_h2h  = defaultdict(int)   # (winner, loser, surface) → count
@@ -79,12 +81,15 @@ def _build_snapshot(df: pd.DataFrame, is_atp: bool) -> dict:
     last_date    = {}
     last_surface = {}
 
-    def _elo_update(d, k1, k2, res1, K_mult=1.0):
-        a, b = d[k1], d[k2]
+    def _elo_update_pair(d1, k1, d2, k2, res1, K_mult=1.0):
+        a, b = d1[k1], d2[k2]
         exp = 1 / (1 + 10 ** ((b - a) / 400))
         k = K * K_mult
-        d[k1] = a + k * (res1 - exp)
-        d[k2] = b + k * ((1 - res1) - (1 - exp))
+        d1[k1] = a + k * (res1 - exp)
+        d2[k2] = b + k * ((1 - res1) - (1 - exp))
+
+    def _elo_update(d, k1, k2, res1, K_mult=1.0):
+        _elo_update_pair(d, k1, d, k2, res1, K_mult=K_mult)
 
     for _, row in df.iterrows():
         p1 = row['Player_1']
@@ -110,9 +115,9 @@ def _build_snapshot(df: pd.DataFrame, is_atp: bool) -> dict:
         p2_opp_tier = get_ranking_tier(r1)  # tier of p2's opponent
         clutch_w = get_clutch_weight(round_, tournament)
 
-        _elo_update(adv_elo['tourney'], (p1, tournament), (p2, tournament), res1)
-        _elo_update(adv_elo['round_'], (p1, round_), (p2, round_), res1)
-        _elo_update(adv_elo['tier'], (p1, p1_opp_tier), (p2, p2_opp_tier), res1)
+        _elo_update_pair(adv_elo['tourney'][p1], tournament, adv_elo['tourney'][p2], tournament, res1)
+        _elo_update_pair(adv_elo['round_'][p1], round_, adv_elo['round_'][p2], round_, res1)
+        _elo_update_pair(adv_elo['tier'][p1], p1_opp_tier, adv_elo['tier'][p2], p2_opp_tier, res1)
         _elo_update(adv_elo['recent'], p1, p2, res1, K_mult=1.5)
         _elo_update(adv_elo['clutch'], p1, p2, res1, K_mult=clutch_w)
 
@@ -128,19 +133,14 @@ def _build_snapshot(df: pd.DataFrame, is_atp: bool) -> dict:
         for p, won in [(p1, p1_won), (p2, not p1_won)]:
             v = 1 if won else 0
             fd['last_10'][p].append(v)
-            if len(fd['last_10'][p]) > 10:
-                fd['last_10'][p].pop(0)
-            fd['last_30_days'][p].append((v, date))
+            q30 = fd['last_30_days'][p]
+            q30.append((v, date))
+            while q30 and (date - q30[0][1]).days > 30:
+                q30.popleft()
             fd['surf_form'][p][surface].append(v)
-            if len(fd['surf_form'][p][surface]) > 20:
-                fd['surf_form'][p][surface].pop(0)
             fd['tourn_form'][p][tournament].append(v)
-            if len(fd['tourn_form'][p][tournament]) > 10:
-                fd['tourn_form'][p][tournament].pop(0)
             if tournament in _GRAND_SLAMS:
                 fd['gs_form'][p].append(v)
-                if len(fd['gs_form'][p]) > 8:
-                    fd['gs_form'][p].pop(0)
 
         # ── Set history (add_player_set_history via analyze_set_score) ────────
         si = analyze_set_score(str(score), winner, p1, p2)
@@ -169,14 +169,9 @@ def _build_snapshot(df: pd.DataFrame, is_atp: bool) -> dict:
             for player, tb, other_tb in [(p1, tb1, tb2), (p2, tb2, tb1)]:
                 set_perf[player]['tiebreaks_faced'].append(1)
                 set_perf[player]['tiebreaks_won'].append(1 if tb > other_tb else 0)
-                if len(set_perf[player]['tiebreaks_faced']) > 20:
-                    set_perf[player]['tiebreaks_faced'].pop(0)
-                    set_perf[player]['tiebreaks_won'].pop(0)
 
         for player in [p1, p2]:
             set_perf[player]['recent_games'].append(total_g)
-            if len(set_perf[player]['recent_games']) > 5:
-                set_perf[player]['recent_games'].pop(0)
 
         # ── Serve rolling stats (add_serve_rolling_features) ─────────────────
         def _sdiv(n, d):
@@ -208,8 +203,6 @@ def _build_snapshot(df: pd.DataFrame, is_atp: bool) -> dict:
                 for m, v in vals.items():
                     if not np.isnan(v):
                         sr[m].append(v)
-                        if len(sr[m]) > 10:
-                            sr[m].pop(0)
 
         # ── H2H ───────────────────────────────────────────────────────────────
         h2h[(winner, p2 if winner == p1 else p1)] += 1
@@ -245,12 +238,9 @@ def _build_snapshot(df: pd.DataFrame, is_atp: bool) -> dict:
             'elo':       elo[player],
             'surf_elo':  {s: surf_elo[(player, s)] for s in SURFACES},
             # Advanced Elo: keyed by tournament/round/tier only (player axis stripped)
-            'tourney_elo': {t: adv_elo['tourney'][(player, t)]
-                            for (p, t) in list(adv_elo['tourney'].keys()) if p == player},
-            'round_elo':   {r: adv_elo['round_'][(player, r)]
-                            for (p, r) in list(adv_elo['round_'].keys()) if p == player},
-            'tier_elo':    {t: adv_elo['tier'][(player, t)]
-                            for (p, t) in list(adv_elo['tier'].keys()) if p == player},
+            'tourney_elo': dict(adv_elo['tourney'][player]),
+            'round_elo':   dict(adv_elo['round_'][player]),
+            'tier_elo':    dict(adv_elo['tier'][player]),
             'recent_elo':  adv_elo['recent'][player],
             'clutch_elo':  adv_elo['clutch'][player],
             # Form

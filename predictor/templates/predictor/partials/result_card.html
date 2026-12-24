@@ -31,21 +31,21 @@
       </div>
       <div class="relative h-4 rounded-full bg-purple-200 dark:bg-purple-900/50 overflow-hidden">
         <div class="absolute left-0 top-0 h-full rounded-full bg-gradient-to-r from-blue-500 to-blue-600 transition-all duration-1000 ease-out"
-             style="width: {{ confidence_percent }}%"></div>
+             style="width: {{ p1_confidence_percent }}%"></div>
       </div>
       <div class="flex justify-between text-xs font-semibold mt-1.5">
-        <span class="text-blue-600 dark:text-blue-400">{{ confidence_percent }}%</span>
+        <span class="text-blue-600 dark:text-blue-400">{{ p1_confidence_percent }}%</span>
         <span class="text-purple-600 dark:text-purple-400">{{ p2_confidence_percent }}%</span>
       </div>
 
       <!-- Confidence label -->
       <div class="mt-3 flex items-center gap-2">
-        {% if confidence_percent >= 75 %}
+        {% if winner_confidence_percent >= 75 %}
         <span class="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-400 font-medium">
           <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
           High confidence
         </span>
-        {% elif confidence_percent >= 60 %}
+        {% elif winner_confidence_percent >= 60 %}
         <span class="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-yellow-100 dark:bg-yellow-900/40 text-yellow-700 dark:text-yellow-400 font-medium">
           Moderate confidence
         </span>
