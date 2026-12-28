@@ -11,7 +11,7 @@ import logging
 import math
 import urllib.request
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
 

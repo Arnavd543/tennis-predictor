@@ -58,7 +58,6 @@ htmlcov/
 
 # Docker
 Dockerfile
-docker-compose*.yml
 .dockerignore
 
 # Node modules (installed during build)
@@ -66,7 +65,3 @@ node_modules/
 
 # ML training artifacts
 catboost_info/
-
-# Large fallback models — only enhanced models needed in production
-predictor/models/xgb_match_winner_atp.pkl
-predictor/models/xgb_match_winner_wta.pkl

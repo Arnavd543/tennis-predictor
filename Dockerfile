@@ -7,29 +7,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# System deps + Node.js for Tailwind build + AWS CLI for S3 model download
+# System deps + AWS CLI for S3 model download
 RUN apt-get update && apt-get install -y \
-    gcc g++ libgomp1 postgresql-client curl awscli \
-    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
-    && apt-get install -y nodejs \
+    gcc g++ libgomp1 awscli \
     && rm -rf /var/lib/apt/lists/*
 
 # Python dependencies
-COPY requirements.txt requirements-prod.txt ./
-RUN pip install --upgrade pip && pip install -r requirements-prod.txt
+COPY requirements.txt ./
+RUN pip install --upgrade pip && pip install -r requirements.txt
 
-# Node dependencies (Tailwind build only)
-COPY package.json ./
-RUN npm install --save-dev
-
-# Copy project
+# Copy project (includes prebuilt predictor/static/predictor/dist/styles.css)
 COPY . .
-
-# Build Tailwind CSS (minified for production)
-RUN npx tailwindcss \
-    -i predictor/static/predictor/src/input.css \
-    -o predictor/static/predictor/dist/styles.css \
-    --minify
 
 # Create directories
 RUN mkdir -p /app/data /app/predictor/models /app/staticfiles /app/logs

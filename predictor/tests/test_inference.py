@@ -4,7 +4,6 @@ Tests for the end-to-end prediction path (snapshot-fast and CSV-slow).
 These tests require the trained model files and will be skipped if unavailable.
 """
 
-import os
 import numpy as np
 import pandas as pd
 from datetime import datetime

@@ -1,7 +1,7 @@
 # predictor/management/commands/train_models.py
 
 from django.core.management.base import BaseCommand
-from predictor.ml_utils import train_all_models
+from predictor.training import train_all_models
 
 class Command(BaseCommand):
     help = 'Train both ATP and WTA match‐winner XGBoost models'

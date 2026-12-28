@@ -13,13 +13,7 @@ import xgboost as xgb
 from sklearn.ensemble import RandomForestClassifier, ExtraTreesClassifier
 
 from .features import feature_engineer
-
-# Lazy imports from ml_utils to avoid circular imports at module load time.
-# ml_utils re-exports train_all_models from this file, so we cannot import
-# from ml_utils at the top level of training.py.
-def _get_ml_utils():
-    from . import ml_utils
-    return ml_utils
+from .ml_utils import WeightedEnsemble, load_processed_csv
 
 # Try to import additional models
 try:
@@ -55,8 +49,6 @@ def _search_ensemble_weights(available_models, X_val, y_val, n_trials=200, seed=
     Search Dirichlet weights over precomputed validation probabilities.
     Precomputes predict_proba(X_val)[:, 1] once per base model before the search.
     """
-    from .ml_utils import WeightedEnsemble
-
     models = [item[1] for item in available_models]
     val_probas = [m.predict_proba(X_val)[:, 1] for m in models]
     proba_matrix = np.vstack(val_probas)
@@ -92,8 +84,6 @@ def tune_hyperparameters(X_train, y_train, X_val, y_val, n_iter: int = 30):
 
     Returns the best WeightedEnsemble (or single XGBoost if only one model available).
     """
-    from .ml_utils import WeightedEnsemble
-
     rng_params = np.random.default_rng(42)
 
     print("\nPHASE 1: Training XGBoost Model")
@@ -313,8 +303,6 @@ def _compute_temporal_split(dates, train_start=None, val_start=None, test_start=
 
 def _train_tour_model(tour, train_start=None, val_start=None, test_start=None):
     """Shared training pipeline for ATP or WTA ensemble model."""
-    from .ml_utils import load_processed_csv
-
     tour_lower = tour.lower()
     is_atp = (tour_lower == 'atp')
 

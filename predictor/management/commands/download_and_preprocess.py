@@ -10,12 +10,6 @@ try:
 except ImportError:
     KAGGLE_AVAILABLE = False
 
-try:
-    import kagglehub
-    KAGGLEHUB_AVAILABLE = True
-except ImportError:
-    KAGGLEHUB_AVAILABLE = False
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Column definitions
@@ -215,13 +209,10 @@ class Command(BaseCommand):
             default='/Users/arnav/projects/tennis_MatchChartingProject',
             help='Path to the local Match Charting Project directory',
         )
-        # Legacy aliases kept for backwards compat
-        parser.add_argument('--skip-sackmann', action='store_true', default=False)
-        parser.add_argument('--sackmann-only', action='store_true', default=False)
 
     def handle(self, *args, **options):
-        skip_serve = options['skip_serve_stats'] or options['skip_sackmann']
-        serve_only = options['serve_stats_only'] or options['sackmann_only']
+        skip_serve = options['skip_serve_stats']
+        serve_only = options['serve_stats_only']
         charting_dir = options['charting_dir']
 
         atp_dataset = 'dissfya/atp-tennis-2000-2023daily-pull'
@@ -244,17 +235,9 @@ class Command(BaseCommand):
                 kaggle.api.dataset_download_files(wta_dataset, path=data_dir, unzip=True)
                 self.stdout.write('WTA download complete.')
 
-            elif KAGGLEHUB_AVAILABLE:
-                self.stdout.write('Downloading ATP dataset via kagglehub...')
-                kagglehub.dataset_download(atp_dataset, output_path=data_dir)
-
-                self.stdout.write('Downloading WTA dataset via kagglehub...')
-                kagglehub.dataset_download(wta_dataset, output_path=data_dir)
-
             else:
                 self.stdout.write(self.style.ERROR(
-                    'ERROR: Neither kaggle nor kagglehub is installed. '
-                    'Please install one of them.'
+                    'ERROR: kaggle is not installed. Please install it.'
                 ))
                 return
 

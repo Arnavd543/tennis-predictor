@@ -12,13 +12,12 @@ PYTHON="$PROJ_DIR/.venv/bin/python"
 mkdir -p "$PROJ_DIR/logs"
 cd "$PROJ_DIR" || exit 1
 
-log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG_FILE"; }
+set -a
+[ -f "$PROJ_DIR/.env" ] && source "$PROJ_DIR/.env"
+set +a
+export SECRET_KEY="${SECRET_KEY:-local-pipeline-cli-key}"
 
-# Keep Mac awake until 8am so the 7am fetch_daily_bets cron fires.
-# caffeinate exits automatically after 7 hours (25200 seconds).
-caffeinate -s -t 25200 &
-CAFFEINATE_PID=$!
-log "caffeinate started (PID $CAFFEINATE_PID) — Mac stays awake until ~8am"
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG_FILE"; }
 
 log "========================================"
 log "Daily pipeline starting"

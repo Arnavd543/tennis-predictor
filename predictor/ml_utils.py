@@ -1,63 +1,27 @@
 """
-predictor/ml_utils.py — Lean core: paths, data loading, and WeightedEnsemble.
+predictor/ml_utils.py — Lean core: data loading and WeightedEnsemble.
 
 WeightedEnsemble MUST remain at module level in this file — trained model .pkl
 files reference predictor.ml_utils.WeightedEnsemble and must load correctly.
-
-Backward-compat re-exports keep all existing import statements working:
-  from predictor.ml_utils import feature_engineer   # -> features.py
-  from predictor.ml_utils import train_all_models   # -> training.py
 """
 import os
 
 import numpy as np
-import joblib
-import xgboost as xgb
-import warnings
-
-warnings.filterwarnings('ignore', category=UserWarning, module='xgboost')
-
-try:
-    import lightgbm as lgb
-    LIGHTGBM_AVAILABLE = True
-except ImportError:
-    LIGHTGBM_AVAILABLE = False
-
-try:
-    from catboost import CatBoostClassifier
-    CATBOOST_AVAILABLE = True
-except ImportError:
-    CATBOOST_AVAILABLE = False
-
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier, ExtraTreesClassifier
 
-# ────────────────────────────────────────────────────────────────────────────────
-# Paths & Directories
-# ────────────────────────────────────────────────────────────────────────────────
-_HERE        = os.path.dirname(os.path.abspath(__file__))
+_HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(_HERE)
-DATA_DIR     = os.path.join(PROJECT_ROOT, 'data')
-MODEL_DIR    = os.path.join(_HERE, 'models')
-os.makedirs(MODEL_DIR, exist_ok=True)
+DATA_DIR = os.path.join(PROJECT_ROOT, 'data')
 
 
-# ────────────────────────────────────────────────────────────────────────────────
-# Helper: Load the preprocessed CSV for ATP or WTA
-# ────────────────────────────────────────────────────────────────────────────────
 def load_processed_csv(tour):
-    """Load processed CSV with error handling"""
-    filename = f"{tour}_processed.csv"
-    path = os.path.join(DATA_DIR, filename)
+    """Load processed CSV with error handling."""
+    path = os.path.join(DATA_DIR, f"{tour}_processed.csv")
     if not os.path.exists(path):
         raise FileNotFoundError(f"Could not find {path}")
     return pd.read_csv(path, low_memory=False)
 
 
-# ────────────────────────────────────────────────────────────────────────────────
-# WeightedEnsemble — must stay at module level so pickle can deserialize it.
-# Trained model .pkl files reference predictor.ml_utils.WeightedEnsemble.
-# ────────────────────────────────────────────────────────────────────────────────
 class WeightedEnsemble:
     def __init__(self, models_weights):
         self.models_weights = models_weights
@@ -82,15 +46,3 @@ class WeightedEnsemble:
 
     def score(self, X, y):
         return (self.predict(X) == y).mean()
-
-
-# ────────────────────────────────────────────────────────────────────────────────
-# Backward-compat re-exports
-# Code that imports from predictor.ml_utils will continue to work unchanged.
-# ────────────────────────────────────────────────────────────────────────────────
-from .features import feature_engineer, get_all_feature_columns  # noqa: E402, F401
-from .training import train_all_models  # noqa: E402, F401
-
-
-if __name__ == '__main__':
-    train_all_models()

@@ -32,7 +32,7 @@ def predict_view(request):
         context = {'error': error_msg, 'form_errors': form.errors}
         template = (
             'predictor/partials/result_card.html'
-            if getattr(request, 'htmx', False)
+            if request.headers.get('HX-Request') == 'true'
             else 'predictor/result.html'
         )
         return render(request, template, context, status=400)
@@ -134,6 +134,6 @@ def predict_view(request):
         'p2_confidence_percent':     p2_confidence_pct,
     }
 
-    if getattr(request, 'htmx', False):
+    if request.headers.get('HX-Request') == 'true':
         return render(request, 'predictor/partials/result_card.html', context)
     return render(request, 'predictor/result.html', context)
